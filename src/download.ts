@@ -23,7 +23,7 @@ export async function download(
   const dirPath = directory as string;
   mkdirSync(dirPath, { recursive: true });
 
-  // Build output path with hash subdirectory (matches Python SDK)
+  // Build output path under the same request key File.from() caches by
   const parsed = new URL(url);
   const hash = urlCacheKey(url);
   const filename = basename(parsed.pathname) || "download";

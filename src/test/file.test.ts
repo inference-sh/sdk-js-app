@@ -5,7 +5,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { File } from "../file.js";
+import { File, urlCacheKey } from "../file.js";
 import { download } from "../download.js";
 
 const TEST_DIR = join(tmpdir(), "inferencesh-app-test-" + Date.now());
@@ -362,5 +362,53 @@ describe("File cache keeps credentialed URLs apart", () => {
     assert.strictEqual(readFileSync(path, "utf8"), "private");
 
     await assert.rejects(download(`http://${host}/private/data.txt`, OUT_DIR), /HTTP 401/);
+  });
+});
+
+// http:// and https:// for the same host and path are different requests
+// (another server can answer, another policy apply): what one fetched is
+// never served for the other.
+describe("File cache keeps schemes apart", () => {
+  const CACHE_DIR = join(tmpdir(), `infsh-scheme-test-${process.pid}`);
+  const OUT_DIR = join(tmpdir(), `infsh-scheme-out-${process.pid}`);
+  let server: Server;
+  let host: string;
+
+  before(async () => {
+    process.env.FILE_CACHE_DIR = CACHE_DIR;
+    // Plain HTTP only: an https:// request to it fails its TLS handshake.
+    server = createServer((_req, res) => res.end("over http"));
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    host = `127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+
+  after(() => {
+    server.close();
+    delete process.env.FILE_CACHE_DIR;
+    rmSync(CACHE_DIR, { recursive: true, force: true });
+    rmSync(OUT_DIR, { recursive: true, force: true });
+  });
+
+  it("the key covers the scheme and the whole digest", () => {
+    const http = urlCacheKey("http://example.com/a/b.bin?x=1");
+    const https = urlCacheKey("https://example.com/a/b.bin?x=1");
+    assert.notStrictEqual(http, https);
+    assert.match(https, /^[0-9a-f]{64}$/);
+    // Default ports are the same request.
+    assert.strictEqual(urlCacheKey("https://example.com:443/a/b.bin?x=1"), https);
+  });
+
+  it("File.from does not serve an http download for https", async () => {
+    const path = await (await File.from(`http://${host}/assets/model.bin`)).getPath();
+    assert.strictEqual(readFileSync(path, "utf8"), "over http");
+
+    await assert.rejects(async () => (await File.from(`https://${host}/assets/model.bin`)).getPath());
+  });
+
+  it("download does not serve an http download for https", async () => {
+    const path = await download(`http://${host}/assets/weights.bin`, OUT_DIR);
+    assert.strictEqual(readFileSync(path, "utf8"), "over http");
+
+    await assert.rejects(download(`https://${host}/assets/weights.bin`, OUT_DIR));
   });
 });

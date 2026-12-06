@@ -374,23 +374,28 @@ export class File {
 const CREDENTIAL_TAG_SALT = "inferencesh/file-cache/url-credentials";
 
 /**
- * The directory name a URL's download is kept under: a hash of its host, path
- * and query, and of its credentials when it has any, so what a
- * `user:password@` URL fetched is never served for the same URL without them,
- * or with others. A URL without credentials hashes as it always did.
+ * The directory name a URL's download is kept under: the full SHA-256 of
+ * everything that decides what the request fetches (scheme, credentials,
+ * host and port, path and query). A cached file is reused on its existence
+ * alone, so the name has to identify the request exactly: an `http://` and an
+ * `https://` URL, a URL with `user:password@` and one without (or with
+ * others) are never served each other's download, and the digest is not
+ * truncated to where two URLs can be made to share it.
  */
 export function urlCacheKey(url: string): string {
   const parsed = new URL(url);
-  let components = parsed.host + parsed.pathname;
-  if (parsed.search) components += parsed.search;
+  // The WHATWG parser normalizes all of these, and each part has its own
+  // delimiter (":", "//", "@", "/", "?"), so the string is unambiguous.
+  let identity = parsed.host + parsed.pathname + parsed.search;
   if (parsed.username || parsed.password) {
     // The credentials reach the key through a password hash, never a bare
     // digest: the key is a directory name on disk, and a fast hash of a
     // password can be reversed by guessing.
     const tag = scryptSync(`${parsed.username}:${parsed.password}`, CREDENTIAL_TAG_SALT, 16).toString("hex");
-    components = `${tag}@${components}`;
+    identity = `${tag}@${identity}`;
   }
-  return createHash("sha256").update(components).digest("hex").slice(0, 12);
+  identity = `${parsed.protocol}//${identity}`;
+  return createHash("sha256").update(identity).digest("hex");
 }
 
 function isUrl(s: string): boolean {
