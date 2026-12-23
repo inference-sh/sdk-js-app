@@ -51,6 +51,30 @@ jobs:
       - name: Run tests
         run: pnpm test
 
+      # The same build under @inferencesh/app and its Maku name @maku-ai/app, like the
+      # CLI's npm-publish loop. npm trusted publishing (OIDC, id-token above):
+      # no npm token. A name a re-run finds already at this version is
+      # skipped. npm can only trust a workflow for a package that exists, so
+      # until an @maku-ai owner has published @maku-ai/app once and added this
+      # workflow as its trusted publisher, that name skips with a notice.
       - name: Publish to npm
-        # npm trusted publishing (OIDC, id-token above): no npm token.
-        run: pnpm publish --provenance --access public --no-git-checks
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          for name in @inferencesh/app @maku-ai/app; do
+            if [ "$(npm view "$name@$VERSION" version 2>/dev/null)" = "$VERSION" ]; then
+              echo "$name@$VERSION already published"
+              continue
+            fi
+            if [ "$name" != "@inferencesh/app" ]; then
+              if ! out=$(npm view "$name" name 2>&1); then
+                if echo "$out" | grep -q E404; then
+                  echo "::notice::$name is not on npm yet; skipping it. An @maku-ai owner publishes it once and adds this workflow as its trusted publisher."
+                  continue
+                fi
+                echo "$out"
+                exit 1
+              fi
+            fi
+            PACKAGE_NAME="$name" node -e 'var p=require("./package.json");p.name=process.env.PACKAGE_NAME;require("fs").writeFileSync("package.json",JSON.stringify(p,null,2)+"\n")'
+            pnpm publish --provenance --access public --no-git-checks
+          done
